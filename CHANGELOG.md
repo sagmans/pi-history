@@ -26,11 +26,16 @@ All notable changes to this project are documented here. This format follows
 
 ### Security
 
-- Development only: an npm override pins the Pi host's minimatch dependency to
-  11.0.1 in the locked baseline and in the Pi 0.87.0, 1.1.0 and 1.3.0
-  compatibility lockfiles, which fixes GHSA-g3hv-75wg-m249 (denial of service).
-  The pinned Pi versions are unchanged. The published package does not depend on
-  minimatch and is unchanged.
+- Development only: npm overrides pin the Pi host's exact-pinned
+  `cross-spawn` to 7.1.2 (GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh,
+  GHSA-w3gc-668g-rf8f) and `minimatch` to 11.0.12 (GHSA-g3hv-75wg-m249,
+  GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4, plus intermediate 11.0.x
+  advisories GHSA-3924-r96c-gp9w, GHSA-2mvf-44v5-7m6v, and
+  GHSA-49wm-jrhm-7jr8), and a lockfile update moves in-range `ws` to 8.23.2
+  (GHSA-37g9-w4hg-h9qr, GHSA-rx28-c24h-x234, GHSA-w7p6-25gg-jppr) across the
+  locked baseline and the Pi 0.87.0, 1.1.0, and 1.3.0 compatibility lockfiles.
+  The pinned Pi versions are unchanged. The published package does not depend
+  on these packages and is unchanged.
 - Development only: an npm override pins the Pi host's Undici dependency to
   8.12.2 in the locked 0.87.0 baseline and in the Pi 1.1.0 and 1.3.0
   compatibility lockfiles, which fixes GHSA-xjj6-f33q-929c, GHSA-4qv8-2p9j-2685,
