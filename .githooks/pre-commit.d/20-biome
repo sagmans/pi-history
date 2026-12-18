@@ -17,21 +17,25 @@ biome="$root/node_modules/.bin/biome"
 	exit 1
 }
 
-staged=$(staged_git diff --cached --name-only --diff-filter=ACMR) || exit 1
+staged=$(staged_git diff --cached --name-only --diff-filter=ACMRT) || exit 1
 [[ -n "$staged" ]] || exit 0
 
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/$SCRATCH_PREFIX.XXXXXX")
+# Only this run's temporary directory is removed.
+# shellcheck disable=SC2329  # Invoked via EXIT trap.
 cleanup() {
-	# Only this run's temporary directory is removed.
-	if [[ -d "$scratch" && "${scratch##*/}" == "$SCRATCH_PREFIX".* ]]; then
-		rm -r -- "$scratch"
+	if [[ -d "${scratch:-}" && "${scratch##*/}" == "${SCRATCH_PREFIX}".* ]]; then
+		rm -rf -- "$scratch"
 	fi
 }
 trap cleanup EXIT
+trap 'exit "$SIGNAL_STATUS_HUP"' HUP
+trap 'exit "$SIGNAL_STATUS_INT"' INT
+trap 'exit "$SIGNAL_STATUS_TERM"' TERM
 # Canonicalize the scratch path so Biome resolves config ignore patterns consistently on macOS.
 scratch=$(cd -P -- "$scratch" && pwd -P)
 
-staged_git diff --cached --name-only --diff-filter=ACMR -z >"$scratch/staged"
+staged_git diff --cached --name-only --diff-filter=ACMRT -z >"$scratch/staged"
 
 # Reject staged symlinks so Biome cannot read files outside the staged copy.
 staged_git ls-files --stage >"$scratch/index-modes"
