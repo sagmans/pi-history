@@ -5,6 +5,9 @@
 set -euo pipefail
 
 readonly SHELL_LIST_PREFIX=pi-shell-list
+readonly SIGNAL_STATUS_HUP=129
+readonly SIGNAL_STATUS_INT=130
+readonly SIGNAL_STATUS_TERM=143
 
 for tool in shellcheck shfmt; do
 	command -v "$tool" >/dev/null || {
@@ -16,13 +19,17 @@ done
 cd -- "$(dirname -- "$0")/.."
 
 list=$(mktemp "${TMPDIR:-/tmp}/$SHELL_LIST_PREFIX.XXXXXX")
+# Only this run's temporary list file is removed.
+# shellcheck disable=SC2329  # Invoked via EXIT trap.
 cleanup() {
-	# Only this run's temporary list file is removed.
 	if [[ -n "${list:-}" && "${list##*/}" == "$SHELL_LIST_PREFIX".* ]]; then
 		rm -f -- "$list"
 	fi
 }
 trap cleanup EXIT
+trap 'exit "$SIGNAL_STATUS_HUP"' HUP
+trap 'exit "$SIGNAL_STATUS_INT"' INT
+trap 'exit "$SIGNAL_STATUS_TERM"' TERM
 
 if [[ -e .git ]]; then
 	git ls-files -z -- '*.sh' '.githooks/*.d/*' ':!.githooks/lib' >"$list"

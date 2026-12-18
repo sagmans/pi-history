@@ -50,20 +50,38 @@ if (strip("package.json") !== strip(process.argv[1] + "/package.json")) {
 	done
 }
 
-# One commit in its own temporary worktree, removed afterwards.
+# One commit in its own temporary worktree, removed afterwards and on termination signals.
 compat_at() {
 	c_tmp=$(mktemp -d "${TMPDIR:-/tmp}/pi-compat.XXXXXX") || return 1
+	# Guard the prefix so only this call's temporary worktree root is removed.
+	# shellcheck disable=SC2329  # Invoked via EXIT trap.
+	cleanup_compat() {
+		if [ -n "${c_tmp:-}" ]; then
+			git worktree remove --force "$c_tmp/wt" >/dev/null 2>&1 || true
+			case "$c_tmp" in
+			*/pi-compat.*) rm -rf -- "$c_tmp" ;;
+			esac
+		fi
+	}
+	trap cleanup_compat EXIT
+	trap 'exit "$SIGNAL_STATUS_HUP"' HUP
+	trap 'exit "$SIGNAL_STATUS_INT"' INT
+	trap 'exit "$SIGNAL_STATUS_TERM"' TERM
 	if ! git worktree add -q --detach "$c_tmp/wt" "$1"; then
-		rmdir "$c_tmp"
+		cleanup_compat
+		c_tmp=''
+		trap - EXIT HUP INT TERM
 		return 1
 	fi
 	c_rc=0
-	(cd "$c_tmp/wt" && compat_checks) || c_rc=$?
-	git worktree remove --force "$c_tmp/wt" >/dev/null 2>&1 || true
-	# Only the mktemp directory created above.
-	case "$c_tmp" in
-	*/pi-compat.*) rm -rf -- "$c_tmp" ;;
-	esac
+	(
+		cd "$c_tmp/wt" || exit 1
+		unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+		compat_checks
+	) || c_rc=$?
+	cleanup_compat
+	c_tmp=''
+	trap - EXIT HUP INT TERM
 	return "$c_rc"
 }
 
