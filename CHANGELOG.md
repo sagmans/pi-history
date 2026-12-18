@@ -26,6 +26,11 @@ All notable changes to this project are documented here. This format follows
 
 ### Security
 
+- Development only: an npm override pins the Pi host's exact-pinned `semver`
+  to 7.8.6 (GHSA-rfgr-cjwv-66j6) across the locked baseline and the Pi 0.87.0,
+  1.1.0, and 1.3.0 compatibility lockfiles. The pinned Pi versions are
+  unchanged. The published package does not depend on `semver` and is
+  unchanged.
 - Development only: npm overrides pin the Pi host's exact-pinned
   `cross-spawn` to 7.1.2 (GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh,
   GHSA-w3gc-668g-rf8f) and `minimatch` to 11.0.12 (GHSA-g3hv-75wg-m249,
@@ -42,10 +47,10 @@ All notable changes to this project are documented here. This format follows
   and GHSA-f72v-6w45-q472. The pinned Pi versions are unchanged. The published
   package does not depend on Undici and is unchanged.
 - Release only: the tag release workflow now verifies and publishes on Node.js
-  `24.22.1` instead of the floating `24` line, which could resolve to a runtime
-  without the 2026-10-21 security fixes for CVE-2026-111497 (Brotli decoder
-  out-of-bounds write) and CVE-2026-105483 and CVE-2026-106069 (TLS hostname
-  check bypass). The `engines` range and the published package are unchanged.
+  `24.24.0` instead of the floating `24` line, carrying the 2026-10-21 and
+  2026-12-09 security fixes (including CVE-2026-111497, CVE-2026-105483,
+  CVE-2026-106069, and the December 2026 HTTP/2, TLS, and crypto patches). The
+  `engines` range and the published package are unchanged.
 
 ## [0.1.11] - 2026-10-20
 
