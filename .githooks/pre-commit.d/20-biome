@@ -28,6 +28,8 @@ cleanup() {
 	fi
 }
 trap cleanup EXIT
+# Canonicalize the scratch path so Biome resolves config ignore patterns consistently on macOS.
+scratch=$(cd -P -- "$scratch" && pwd -P)
 
 staged_git diff --cached --name-only --diff-filter=ACMR -z >"$scratch/staged"
 
