@@ -13,9 +13,9 @@ pi-history: diagnosticsVersion=2; state=healthy; initialization=ready; storage=r
 Version 2 fields always follow this order: `diagnosticsVersion`, `state`,
 `initialization`, optional `initializationReason`, `storage`, optional
 `storageReason`, `editor`, optional `editorReason`, optional `entries`, optional
-`cap`, then optional `scope`. `entries` appears only for ready storage; `cap` and
-`scope=project|global` appear only after configuration loads. Unavailable values
-are omitted instead of replaced with sentinels.
+`cap`, then optional `scope`. `entries` appears only for ready storage; `cap`
+and `scope=project|global` appear only after configuration loads. Unavailable
+values are omitted instead of replaced with sentinels.
 
 Initialization failures use `state=initialization_failed`,
 `storage=unavailable`, and one bounded reason:
@@ -30,12 +30,15 @@ without probing or retrying. Start or reload a TUI session to retry.
 
 Storage that safely refuses writes uses `state=write_blocked` and one reason:
 
-- `corrupt_history` — clearing can replace the corrupt history with an empty one.
-- `unsupported_schema` — recording and clearing remain blocked to preserve data this release cannot interpret.
-- `project_root_mismatch` — clearing remains blocked to preserve foreign history.
+- `corrupt_history` — clearing can replace the corrupt history with an empty
+  one.
+- `unsupported_schema` — recording and clearing remain blocked to preserve data
+  this release cannot interpret.
+- `project_root_mismatch` — clearing remains blocked to preserve foreign
+  history.
 
-Write-blocked status omits `entries`, prompt contents, project roots, and storage
-paths.
+Write-blocked status omits `entries`, prompt contents, project roots, and
+storage paths.
 
 Unexpected mutation failures use `state=storage_degraded` and one reason:
 
@@ -77,8 +80,8 @@ rendered output, or input handling.
 
 Top-level state precedence is `initialization_failed`, `write_blocked`,
 `storage_degraded`, `editor_degraded`, then `healthy`. Combined conditions keep
-each applicable component reason. Initialization failure, write blocking, storage
-degradation, and unavailable editor integration use warning severity;
+each applicable component reason. Initialization failure, write blocking,
+storage degradation, and unavailable editor integration use warning severity;
 healthy and ghost-only degradation use information severity.
 
 Version 2 adds `unsupported_schema` to the version 1 field vocabulary; field

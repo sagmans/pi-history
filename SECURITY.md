@@ -36,8 +36,8 @@ above, not a public issue. Revoke or rotate the credential immediately; deleting
 it from the latest revision does not remove it from Git history. Include the
 secret type and affected commit and path, but redact the credential value.
 
-Treat a push-protection alert as real unless verified otherwise. A maintainer may
-bypass a false positive only with a recorded rationale. Any future allowlist
+Treat a push-protection alert as real unless verified otherwise. A maintainer
+may bypass a false positive only with a recorded rationale. Any future allowlist
 entry must match the narrowest practical pattern and document why the matched
 value cannot authenticate; blanket file or directory exclusions are not
 permitted.

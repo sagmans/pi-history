@@ -1,15 +1,17 @@
 # Maintainer development
 
-The `pre-push` hook also runs typecheck and tests against Pi 0.87.0, Pi 1.1.0 and Pi 1.3.0 in a throwaway copy.
-The locked baseline remains unchanged so older supported hosts retain coverage.
+The `pre-push` hook also runs typecheck and tests against Pi 0.87.0, Pi 1.1.0
+and Pi 1.3.0 in a throwaway copy. The locked baseline remains unchanged so older
+supported hosts retain coverage.
 
-Owner-authorized maintenance. Public bug reports and feature requests can be filed.
-Feature requests do not guarantee evaluation or implementation. External pull
-requests and support requests are not accepted. See the
+Owner-authorized maintenance. Public bug reports and feature requests can be
+filed. Feature requests do not guarantee evaluation or implementation. External
+pull requests and support requests are not accepted. See the
 [participation policy](https://github.com/sagmans/pi-history/blob/main/CONTRIBUTING.md).
 For behaviour and install, see [`README.md`](../README.md).
 
-Requires Node.js >= 22.19.0 (tests use native type stripping; `erasableSyntaxOnly` keeps the sources strippable).
+Requires Node.js >= 22.19.0 (tests use native type stripping;
+`erasableSyntaxOnly` keeps the sources strippable).
 
 ```bash
 npm ci --ignore-scripts
@@ -48,9 +50,10 @@ biome.json silently break rule overrides, so the rationale lives here):
 - `suspicious/noControlCharactersInRegex` — the display sanitizer exists
   precisely to match C0/C1 control characters.
 
-Git hooks live in `.githooks/`: pre-commit runs Biome on the staged files, pre-push runs
-`npm run verify:ci` and the Pi compatibility check on each pushed commit. Each hook runs the generic checks first.
-Hooks are dev-only: there is deliberately no `prepare` script, because pi runs
-`npm install` inside its package clones and hooks must never install on user
-machines. Maintainers run `scripts/setup-hooks` once per clone,
-which sets the clone's `core.hooksPath` to `.githooks`.
+Git hooks live in `.githooks/`: pre-commit runs Biome on the staged files,
+pre-push runs `npm run verify:ci` and the Pi compatibility check on each pushed
+commit. Each hook runs the generic checks first. Hooks are dev-only: there is
+deliberately no `prepare` script, because pi runs `npm install` inside its
+package clones and hooks must never install on user machines. Maintainers run
+`scripts/setup-hooks` once per clone, which sets the clone's `core.hooksPath` to
+`.githooks`.

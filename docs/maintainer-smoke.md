@@ -30,9 +30,9 @@ The script proves five obligations:
    pane with trust, updates, and telemetry disabled.
 2. TUI readiness and `/pi-history status` produce this exact share-safe line:
 
-```text
-pi-history: diagnosticsVersion=2; state=healthy; initialization=ready; storage=ready; editor=ready; entries=1; cap=42; scope=global
-```
+   ```text
+   pi-history: diagnosticsVersion=2; state=healthy; initialization=ready; storage=ready; editor=ready; entries=1; cap=42; scope=global
+   ```
 
 3. Synthetic capture, confirmed clear, and restart agree in diagnostics and on
    disk, including schema, count, `clearEpoch`, and `clearedAt`; canaries and
