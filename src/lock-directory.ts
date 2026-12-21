@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { lstat, mkdir, rename, rm, rmdir } from "node:fs/promises";
 import path from "node:path";
 
-import { hasErrorCode } from "./guards.ts";
+import { hasErrorCode, isPositiveInteger, isRecord } from "./guards.ts";
 import { PRIVATE_DIR_MODE } from "./project.ts";
 
 export const LOCK_REMOVAL_CLAIM_DIRECTORY = ".removal-claim";
@@ -10,7 +10,28 @@ export const LOCK_REMOVAL_CLAIM_DIRECTORY = ".removal-claim";
 const LOCK_REMOVAL_PATH_MARKER = ".removing-";
 const LOCK_IDENTITY_CHANGED_MESSAGE = "lock identity changed during removal";
 
+export type LockOwner = {
+	pid: number;
+	host: string;
+	createdAt: string;
+	token: string;
+};
+
 type DirectoryIdentity = Readonly<{ device: number; inode: number }>;
+
+export function normalizeLockOwnerRecord(raw: unknown): LockOwner | undefined {
+	if (!isRecord(raw)) return undefined;
+	if (!isPositiveInteger(raw.pid)) return undefined;
+	if (typeof raw.host !== "string") return undefined;
+	if (typeof raw.createdAt !== "string") return undefined;
+	if (typeof raw.token !== "string" || raw.token.length === 0) return undefined;
+	return {
+		pid: raw.pid,
+		host: raw.host,
+		createdAt: raw.createdAt,
+		token: raw.token,
+	};
+}
 
 // Removal is multi-step on every supported filesystem. The in-directory claim
 // keeps cooperating releasers and reclaimers from validating one owner and

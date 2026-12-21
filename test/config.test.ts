@@ -13,6 +13,7 @@ import {
 	loadPiHistoryConfig,
 	normalizeConfig,
 } from "../src/config.ts";
+import { withEnvironmentVariable } from "./env-fixture.ts";
 
 const PI_AGENT_DIR_ENV = "PI_CODING_AGENT_DIR";
 const SHIPPED_MAX_ENTRIES = 2_000;
@@ -177,21 +178,6 @@ test("invalid user JSON warns and keeps lower layers effective", () => {
 		assert.match(result.warnings.join("\n"), /config\.local\.json invalid/);
 	});
 });
-
-function withEnvironmentVariable<Result>(
-	name: string,
-	value: string,
-	operation: () => Result,
-): Result {
-	const previous = process.env[name];
-	try {
-		process.env[name] = value;
-		return operation();
-	} finally {
-		if (previous === undefined) delete process.env[name];
-		else process.env[name] = previous;
-	}
-}
 
 function withConfigFixture(testBody: (repoDir: string, userDir: string) => void): void {
 	const repoDir = mkdtempSync(path.join(tmpdir(), "pi-history-repo-"));

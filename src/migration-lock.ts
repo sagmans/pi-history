@@ -5,8 +5,13 @@ import { hostname } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { hasErrorCode, isPositiveInteger, isRecord } from "./guards.ts";
-import { LOCK_REMOVAL_CLAIM_DIRECTORY, removeLockDirectoryIf } from "./lock-directory.ts";
+import { hasErrorCode } from "./guards.ts";
+import {
+	LOCK_REMOVAL_CLAIM_DIRECTORY,
+	type LockOwner,
+	normalizeLockOwnerRecord,
+	removeLockDirectoryIf,
+} from "./lock-directory.ts";
 import { readPrivateText, writePrivateFile } from "./migration-safe-files.ts";
 import { PRIVATE_DIR_MODE } from "./project.ts";
 
@@ -123,9 +128,9 @@ async function removeOwnedLock(lockPath: string, token: string): Promise<boolean
 	});
 }
 
-async function readMigrationLockOwner(lockPath: string): Promise<MigrationLockOwner | undefined> {
+async function readMigrationLockOwner(lockPath: string): Promise<LockOwner | undefined> {
 	try {
-		return normalizeMigrationLockOwner(
+		return normalizeLockOwnerRecord(
 			JSON.parse(await readPrivateText(path.join(lockPath, LOCK_OWNER_FILE))),
 		);
 	} catch {
@@ -133,24 +138,7 @@ async function readMigrationLockOwner(lockPath: string): Promise<MigrationLockOw
 	}
 }
 
-function normalizeMigrationLockOwner(raw: unknown): MigrationLockOwner | undefined {
-	if (!isRecord(raw)) return undefined;
-	if (!isPositiveInteger(raw.pid)) return undefined;
-	if (typeof raw.host !== "string") return undefined;
-	if (typeof raw.createdAt !== "string") return undefined;
-	if (typeof raw.token !== "string" || raw.token.length === 0) return undefined;
-	return {
-		pid: raw.pid,
-		host: raw.host,
-		createdAt: raw.createdAt,
-		token: raw.token,
-	};
-}
-
-async function migrationLockOwnerIsActive(
-	lockPath: string,
-	owner: MigrationLockOwner,
-): Promise<boolean> {
+async function migrationLockOwnerIsActive(lockPath: string, owner: LockOwner): Promise<boolean> {
 	if (owner.host !== hostname()) {
 		const createdAt = Date.parse(owner.createdAt);
 		return Number.isFinite(createdAt) && Date.now() - createdAt <= REMOTE_LOCK_STALE_MS;

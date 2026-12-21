@@ -19,6 +19,7 @@ import {
 	sanitizeProjectPath,
 	validateStoredProjectRoot,
 } from "../src/project.ts";
+import { withEnvironmentVariable } from "./env-fixture.ts";
 
 const PI_AGENT_DIR_ENV = "PI_CODING_AGENT_DIR";
 
@@ -279,21 +280,6 @@ test("stored projectRoot mismatch returns write-blocking validation", () => {
 		assert.equal(validation.storedProjectRoot, "/tmp/other");
 	}
 });
-
-function withEnvironmentVariable<Result>(
-	name: string,
-	value: string,
-	operation: () => Result,
-): Result {
-	const previous = process.env[name];
-	try {
-		process.env[name] = value;
-		return operation();
-	} finally {
-		if (previous === undefined) delete process.env[name];
-		else process.env[name] = previous;
-	}
-}
 
 async function withProjectFixture(
 	testBody: (fixture: { root: string; historyBaseDir: string }) => Promise<void>,

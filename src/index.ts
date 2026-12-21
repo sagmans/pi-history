@@ -14,15 +14,10 @@ import {
 	normalizeConfig,
 	type PiHistoryConfig,
 } from "./config.ts";
-import {
-	createDiagnosticSnapshot,
-	type DiagnosticSnapshot,
-	diagnosticSeverity,
-	type EditorDiagnosticState,
-	formatDiagnostic,
-	type GhostDegradationReason,
-	type InitializationFailureReason,
-	type StorageDegradationReason,
+import type {
+	EditorDiagnosticState,
+	InitializationFailureReason,
+	StorageDegradationReason,
 } from "./diagnostics.ts";
 import { HistoryEditor } from "./history-editor.ts";
 import {
@@ -34,7 +29,6 @@ import {
 	type RecordPromptResult,
 } from "./history-store.ts";
 import {
-	type LegacyProfileMigrationEvent,
 	type LegacyProfileMigrationResult,
 	prepareLegacyProfileMigration,
 } from "./legacy-profile-migration.ts";
@@ -44,8 +38,25 @@ import {
 	type ProjectIdentity,
 	resolveProjectIdentity,
 } from "./project.ts";
+import {
+	buildStatus,
+	canUseUi,
+	createInitialRuntimeState,
+	errorMessage,
+	ghostDegradationMessage,
+	handleInitializationFailure,
+	handleRecordResult,
+	isTui,
+	notify,
+	notifyConfigWarnings,
+	notifyMigrationEvents,
+	notifyOnce,
+	notifyStoreWarnings,
+	type RuntimeState,
+} from "./runtime-diagnostics.ts";
 
 const COMMAND_NAME = "pi-history";
+const RUNTIME_CONFIG_ORIGIN = "runtime options";
 
 export type PiHistoryContext = {
 	cwd: string;
@@ -128,104 +139,22 @@ export type RuntimeStateSnapshot = {
 	editor: EditorDiagnosticState;
 };
 
-type RuntimeState = {
-	config: PiHistoryConfig | undefined;
-	warnings: string[];
-	identity: ProjectIdentity | undefined;
-	store: PiHistoryStore | undefined;
-	lastError: string | undefined;
-	initializationFailureReason: InitializationFailureReason | undefined;
-	storageDegradationReason: StorageDegradationReason | undefined;
-	editor: EditorDiagnosticState;
-	notifiedKeys: Set<string>;
-	editorInstalled: boolean;
-	storagePrepared: boolean;
+type RuntimeDependencies = {
+	pi: PiHistoryApi;
+	options: RuntimeInstallOptions;
+	state: RuntimeState;
 };
 
 export function installPiHistoryForTest(
 	pi: PiHistoryApi,
 	options: RuntimeInstallOptions = {},
 ): PiHistoryRuntime {
-	const state: RuntimeState = {
-		config: undefined,
-		warnings: [],
-		identity: undefined,
-		store: undefined,
-		lastError: undefined,
-		initializationFailureReason: undefined,
-		storageDegradationReason: undefined,
-		editor: { editor: "ready" },
-		notifiedKeys: new Set(),
-		editorInstalled: false,
-		storagePrepared: false,
+	const state = createInitialRuntimeState();
+	const deps: RuntimeDependencies = { pi, options, state };
+	const ensureInitialized = async (ctx: PiHistoryContext): Promise<PiHistoryStore | undefined> => {
+		if (!state.store && !state.lastError) await initializeRuntime(deps, ctx);
+		return state.store as PiHistoryStore | undefined;
 	};
-	async function initialize(ctx: PiHistoryContext): Promise<void> {
-		if (!state.storagePrepared && options.prepareStorage) {
-			try {
-				const preparation = await options.prepareStorage();
-				state.storagePrepared = true;
-				notifyMigrationEvents(ctx, preparation.events);
-			} catch {
-				notify(
-					ctx,
-					"pi-history profile migration failed; isolated storage remains active",
-					"warning",
-				);
-			}
-		}
-		if (!state.config) {
-			try {
-				const loaded = loadRuntimeConfig(options);
-				state.config = loaded.config;
-				state.warnings = loaded.warnings;
-			} catch (error) {
-				handleInitializationFailure(ctx, state, "configuration_load_failed", error);
-				return;
-			}
-		}
-		notifyConfigWarnings(ctx, state);
-		const config = state.config;
-		// Global isolation skips git discovery: one shared history within the active profile.
-		const resolveIdentity =
-			options.resolveIdentity ??
-			(config.isolationLevel === IsolationLevel.Global
-				? () => Promise.resolve(createGlobalIdentity())
-				: (runtimeContext: PiHistoryContext) =>
-						resolveProjectIdentity({ cwd: runtimeContext.cwd, exec: pi.exec }));
-		const loadStore = options.loadStore ?? loadHistoryStore;
-		let identity: ProjectIdentity;
-		try {
-			identity = await resolveIdentity(ctx);
-		} catch (error) {
-			handleInitializationFailure(ctx, state, "identity_resolution_failed", error);
-			return;
-		}
-		let store: PiHistoryStore;
-		try {
-			store = await loadStore({
-				identity,
-				maxEntries: config.maxEntries,
-				now: options.now,
-			});
-		} catch (error) {
-			handleInitializationFailure(ctx, state, "storage_load_failed", error);
-			return;
-		}
-		state.identity = identity;
-		state.store = store;
-		state.lastError = undefined;
-		state.initializationFailureReason = undefined;
-		// A fresh store load supersedes any transient mutation failure from the
-		// previous session; without this reset a stale degradation would persist
-		// into the new session's status even though storage is now healthy.
-		state.storageDegradationReason = undefined;
-		notifyStoreWarnings(ctx, state, store);
-	}
-
-	async function ensureInitialized(ctx: PiHistoryContext): Promise<PiHistoryStore | undefined> {
-		if (!state.store && !state.lastError) await initialize(ctx);
-		return state.store;
-	}
 
 	pi.registerCommand(COMMAND_NAME, {
 		description: "Inspect or clear private prompt history for the current scope",
@@ -237,22 +166,10 @@ export function installPiHistoryForTest(
 	pi.on("session_start", async (_event, ctx) => {
 		if (!isTui(ctx)) return;
 		installEditorWrapper(ctx, state);
-		await initialize(ctx);
+		await initializeRuntime(deps, ctx);
 	});
 
-	pi.on("input", async (event, ctx) => {
-		if (!isTui(ctx) || !shouldCaptureInput(event)) return { action: "continue" };
-		const store = await ensureInitialized(ctx);
-		if (!store) return { action: "continue" };
-		try {
-			const result = await store.recordPrompt(event.text);
-			handleRecordResult(ctx, state, result);
-		} catch (error) {
-			state.storageDegradationReason = "record_failed";
-			notify(ctx, `pi-history capture failed: ${errorMessage(error)}`, "warning");
-		}
-		return { action: "continue" };
-	});
+	pi.on("input", async (event, ctx) => handleInputEvent(deps, event, ctx, ensureInitialized));
 
 	return {
 		get config() {
@@ -263,7 +180,7 @@ export function installPiHistoryForTest(
 		},
 		getState: () => ({
 			identity: state.identity,
-			store: state.store,
+			store: state.store as PiHistoryStore | undefined,
 			lastError: state.lastError,
 			initializationFailureReason: state.initializationFailureReason,
 			storageDegradationReason: state.storageDegradationReason,
@@ -274,6 +191,88 @@ export function installPiHistoryForTest(
 
 export function shouldCaptureInput(event: Pick<InputEvent, "source" | "text">): boolean {
 	return event.source !== "extension" && event.text.trim().length > 0;
+}
+
+async function prepareStorageOnce(
+	options: RuntimeInstallOptions,
+	ctx: PiHistoryContext,
+	state: RuntimeState,
+): Promise<void> {
+	if (state.storagePrepared || !options.prepareStorage) return;
+	try {
+		const preparation = await options.prepareStorage();
+		state.storagePrepared = true;
+		notifyMigrationEvents(ctx, preparation.events);
+	} catch {
+		notify(ctx, "pi-history profile migration failed; isolated storage remains active", "warning");
+	}
+}
+
+async function initializeRuntime(deps: RuntimeDependencies, ctx: PiHistoryContext): Promise<void> {
+	const { pi, options, state } = deps;
+	await prepareStorageOnce(options, ctx, state);
+	if (!state.config) {
+		try {
+			const loaded = loadRuntimeConfig(options);
+			state.config = loaded.config;
+			state.warnings = loaded.warnings;
+		} catch (error) {
+			handleInitializationFailure(ctx, state, "configuration_load_failed", error);
+			return;
+		}
+	}
+	notifyConfigWarnings(ctx, state);
+	const config = state.config;
+	// Global isolation skips git discovery: one shared history within the active profile.
+	const resolveIdentity =
+		options.resolveIdentity ??
+		(config.isolationLevel === IsolationLevel.Global
+			? () => Promise.resolve(createGlobalIdentity())
+			: (runtimeContext: PiHistoryContext) =>
+					resolveProjectIdentity({ cwd: runtimeContext.cwd, exec: pi.exec }));
+	let identity: ProjectIdentity;
+	try {
+		identity = await resolveIdentity(ctx);
+	} catch (error) {
+		handleInitializationFailure(ctx, state, "identity_resolution_failed", error);
+		return;
+	}
+	const loadStore = options.loadStore ?? loadHistoryStore;
+	let store: PiHistoryStore;
+	try {
+		store = await loadStore({ identity, maxEntries: config.maxEntries, now: options.now });
+	} catch (error) {
+		handleInitializationFailure(ctx, state, "storage_load_failed", error);
+		return;
+	}
+	state.identity = identity;
+	state.store = store as RuntimeState["store"];
+	state.lastError = undefined;
+	state.initializationFailureReason = undefined;
+	// A fresh store load supersedes any transient mutation failure from the
+	// previous session; without this reset a stale degradation would persist
+	// into the new session's status even though storage is now healthy.
+	state.storageDegradationReason = undefined;
+	notifyStoreWarnings(ctx, state, store.warnings);
+}
+
+async function handleInputEvent(
+	deps: RuntimeDependencies,
+	event: InputEvent,
+	ctx: PiHistoryContext,
+	ensureInitialized: (ctx: PiHistoryContext) => Promise<PiHistoryStore | undefined>,
+): Promise<InputEventResult> {
+	if (!isTui(ctx) || !shouldCaptureInput(event)) return { action: "continue" };
+	const store = await ensureInitialized(ctx);
+	if (!store) return { action: "continue" };
+	try {
+		const result = await store.recordPrompt(event.text);
+		handleRecordResult(ctx, deps.state, result);
+	} catch (error) {
+		deps.state.storageDegradationReason = "record_failed";
+		notify(ctx, `pi-history capture failed: ${errorMessage(error)}`, "warning");
+	}
+	return { action: "continue" };
 }
 
 function installEditorWrapper(ctx: PiHistoryContext, state: RuntimeState): void {
@@ -316,8 +315,6 @@ function installEditorWrapper(ctx: PiHistoryContext, state: RuntimeState): void 
 	});
 	state.editorInstalled = true;
 }
-
-const RUNTIME_CONFIG_ORIGIN = "runtime options";
 
 function loadRuntimeConfig(options: RuntimeInstallOptions): {
 	config: PiHistoryConfig;
@@ -396,212 +393,6 @@ async function handleClearCommand(
 		globalScope ? "pi-history cleared (global scope)" : "pi-history cleared for current project",
 		"info",
 	);
-}
-
-function handleInitializationFailure(
-	ctx: PiHistoryContext,
-	state: RuntimeState,
-	reason: InitializationFailureReason,
-	error: unknown,
-): void {
-	state.identity = undefined;
-	state.store = undefined;
-	state.lastError = errorMessage(error);
-	state.initializationFailureReason = reason;
-	notifyOnce(
-		ctx,
-		state,
-		`init:${state.lastError}`,
-		`pi-history unavailable: ${state.lastError}`,
-		"warning",
-	);
-}
-
-function handleRecordResult(
-	ctx: PiHistoryContext,
-	state: RuntimeState,
-	result: RecordPromptResult,
-): void {
-	if (result.kind === "recorded") {
-		state.storageDegradationReason = undefined;
-		return;
-	}
-	if (result.kind !== "blocked") return;
-	notifyOnce(
-		ctx,
-		state,
-		`record:${result.reason}`,
-		`pi-history write blocked: ${result.reason}`,
-		"warning",
-	);
-}
-
-function buildStatus(
-	state: RuntimeState,
-	store: PiHistoryStore | undefined,
-): { message: string; type: "info" | "warning" } {
-	const snapshot = buildDiagnosticSnapshot(state, store);
-	return snapshot
-		? { message: formatDiagnostic(snapshot), type: diagnosticSeverity(snapshot) }
-		: { message: "pi-history is not initialized", type: "info" };
-}
-
-function buildDiagnosticSnapshot(
-	state: RuntimeState,
-	store: PiHistoryStore | undefined,
-): DiagnosticSnapshot | undefined {
-	if (state.initializationFailureReason === "configuration_load_failed") {
-		return createDiagnosticSnapshot({
-			initialization: "failed",
-			initializationReason: state.initializationFailureReason,
-			storage: "unavailable",
-			...state.editor,
-		});
-	}
-	if (state.initializationFailureReason && state.config) {
-		return createDiagnosticSnapshot({
-			initialization: "failed",
-			initializationReason: state.initializationFailureReason,
-			storage: "unavailable",
-			...state.editor,
-			cap: state.config.maxEntries,
-			scope:
-				state.config.isolationLevel === IsolationLevel.Global
-					? IsolationLevel.Global
-					: IsolationLevel.Project,
-		});
-	}
-	if (!store || !state.identity || !state.config) return undefined;
-	const scope =
-		state.identity.isolationLevel === IsolationLevel.Global
-			? IsolationLevel.Global
-			: IsolationLevel.Project;
-	if (store.writeBlocked) {
-		const blockReason = store.writeBlockedReason;
-		// writeBlocked is true only when the store set a bounded reason; the guard
-		// narrows undefined out for the diagnostic contract without a cast.
-		if (blockReason) {
-			return createDiagnosticSnapshot({
-				initialization: "ready",
-				storage: "write_blocked",
-				storageReason: blockReason,
-				...state.editor,
-				cap: state.config.maxEntries,
-				scope,
-			});
-		}
-	}
-	if (state.storageDegradationReason) {
-		return createDiagnosticSnapshot({
-			initialization: "ready",
-			storage: "degraded",
-			storageReason: state.storageDegradationReason,
-			...state.editor,
-			cap: state.config.maxEntries,
-			scope,
-		});
-	}
-	return createDiagnosticSnapshot({
-		initialization: "ready",
-		storage: "ready",
-		...state.editor,
-		entries: store.entryCount,
-		cap: state.config.maxEntries,
-		scope,
-	});
-}
-
-function ghostDegradationMessage(reason: GhostDegradationReason): string {
-	switch (reason) {
-		case "missing_lines":
-			return "wrapped editor does not expose lines";
-		case "missing_cursor":
-			return "wrapped editor does not expose cursor";
-		case "missing_insertion":
-			return "wrapped editor cannot accept ghost text";
-		case "missing_render_seam":
-			return "wrapped editor has no safe ghost render seam";
-		default: {
-			const exhaustive: never = reason;
-			return exhaustive;
-		}
-	}
-}
-
-function notifyMigrationEvents(
-	ctx: PiHistoryContext,
-	events: readonly LegacyProfileMigrationEvent[],
-): void {
-	for (const event of events) {
-		switch (event) {
-			case "snapshot_created":
-				notify(
-					ctx,
-					"pi-history froze legacy data for profile migration; pre-snapshot history may be shared across profiles",
-					"warning",
-				);
-				break;
-			case "snapshot_empty":
-				notify(ctx, "pi-history found no legacy data to migrate", "info");
-				break;
-			case "profile_imported":
-				notify(
-					ctx,
-					"pi-history imported frozen legacy data into this profile; review or clear history if needed",
-					"warning",
-				);
-				break;
-			default: {
-				const exhaustive: never = event;
-				throw new Error(`unsupported migration event: ${exhaustive}`);
-			}
-		}
-	}
-}
-
-function notifyConfigWarnings(ctx: PiHistoryContext, state: RuntimeState): void {
-	for (const warning of state.warnings) {
-		notifyOnce(ctx, state, `config:${warning}`, `pi-history config warning: ${warning}`, "warning");
-	}
-}
-
-function notifyStoreWarnings(
-	ctx: PiHistoryContext,
-	state: RuntimeState,
-	store: PiHistoryStore,
-): void {
-	for (const warning of store.warnings) {
-		notifyOnce(ctx, state, `store:${warning}`, `pi-history warning: ${warning}`, "warning");
-	}
-}
-
-function notifyOnce(
-	ctx: PiHistoryContext,
-	state: RuntimeState,
-	key: string,
-	message: string,
-	type: "info" | "warning" | "error",
-): void {
-	if (state.notifiedKeys.has(key)) return;
-	state.notifiedKeys.add(key);
-	notify(ctx, message, type);
-}
-
-function notify(ctx: PiHistoryContext, message: string, type: "info" | "warning" | "error"): void {
-	if (!canUseUi(ctx)) return;
-	ctx.ui.notify(message, type);
-}
-
-function isTui(ctx: PiHistoryContext): boolean {
-	return ctx.mode === "tui";
-}
-
-function canUseUi(ctx: PiHistoryContext): boolean {
-	return ctx.hasUI !== false;
-}
-
-function errorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
 }
 
 export default function installPiHistory(pi: ExtensionAPI): void {

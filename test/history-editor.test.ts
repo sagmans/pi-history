@@ -2,39 +2,29 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { CustomEditor } from "@earendil-works/pi-coding-agent";
+import { KeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
+
 import {
-	type EditorTheme,
-	KeybindingsManager,
-	matchesKey,
-	TUI_KEYBINDINGS,
-} from "@earendil-works/pi-tui";
-
-import { HistoryEditor, type WrappedHistoryEditor } from "../src/history-editor.ts";
-import type { HistoryEntry } from "../src/history-store.ts";
-import { testTheme } from "./theme-fixture.ts";
-
-const TEST_EDITOR_WIDTH = 80;
-const CTRL_E = "\x05";
-const CTRL_R = "\x12";
-const CTRL_X = "\x18";
-const ALT_RIGHT = "\x1b[1;3C";
-const ENTER = "\r";
-const BACKSPACE = "\x7f";
-const ESCAPE_SEQ = "\x1b";
-const ESCAPE = "\x1b";
-const CURSOR_RENDER = "\x1b[7m \x1b[0m";
-
-const theme: EditorTheme = {
-	borderColor: (value) => value,
-	selectList: {
-		selectedPrefix: (value) => value,
-		selectedText: (value) => value,
-		description: (value) => value,
-		scrollInfo: (value) => value,
-		noMatch: (value) => value,
-	},
-};
-const keybindings = new KeybindingsManager(TUI_KEYBINDINGS);
+	ALT_RIGHT,
+	BACKSPACE,
+	BorderInner,
+	CTRL_E,
+	CTRL_R,
+	CTRL_X,
+	createEditorFixture,
+	createHistoryEditor,
+	createTui,
+	ENTER,
+	ESCAPE,
+	ESCAPE_SEQ,
+	entry,
+	FakeInner,
+	FlickerInner,
+	keybindings,
+	SeamlessInner,
+	TEST_EDITOR_WIDTH,
+	theme,
+} from "./history-editor-harness.ts";
 
 test("wrapper delegates normal input to the previous editor", () => {
 	const fixture = createEditorFixture();
@@ -417,159 +407,3 @@ test("ghost keeps a multi-codepoint grapheme whole inside the cursor cell", () =
 		"expected the ZWJ emoji whole inside the cursor cell",
 	);
 });
-
-type TestTui = {
-	terminal: { rows: number };
-	requestRender(): void;
-};
-
-type EditorFixture = {
-	editor: HistoryEditor;
-	inner: FakeInner;
-	renderCount: () => number;
-};
-
-function createEditorFixture(
-	options: { text?: string; cursor?: { line: number; col: number }; entries?: HistoryEntry[] } = {},
-): EditorFixture {
-	const inner = new FakeInner(options.text ?? "", options.cursor);
-	const tui = createTui();
-	const editor = createHistoryEditor({
-		inner,
-		entries: options.entries ?? [],
-		tui,
-	});
-	return { editor, inner, renderCount: () => tui.renders };
-}
-
-function createTui(): TestTui & { readonly renders: number } {
-	let renders = 0;
-	return {
-		terminal: { rows: 24 },
-		get renders() {
-			return renders;
-		},
-		requestRender() {
-			renders += 1;
-		},
-	};
-}
-
-function createHistoryEditor(input: {
-	inner: WrappedHistoryEditor;
-	entries: HistoryEntry[];
-	tui?: TestTui;
-	keybindingsManager?: KeybindingsManager;
-	onGhostUnavailable?: (reason: string) => void;
-}): HistoryEditor {
-	return new HistoryEditor(
-		(input.tui ?? { terminal: { rows: 24 }, requestRender: () => {} }) as never,
-		theme,
-		(input.keybindingsManager ?? keybindings) as never,
-		input.inner,
-		{
-			getEntries: () => input.entries,
-			getSearchMatchColorSgr: () => testTheme.getFgAnsi("mdCode"),
-			getSearchSelectedColorSgr: () => testTheme.getFgAnsi("accent"),
-			onGhostUnavailable: input.onGhostUnavailable,
-		},
-	);
-}
-
-class FakeInner implements WrappedHistoryEditor {
-	actionHandlers = new Map();
-	handled: string[] = [];
-	submissions: string[] = [];
-	focused = false;
-	onSubmit?: (text: string) => void;
-	onChange?: (text: string) => void;
-	disableSubmit = false;
-	borderColor?: (text: string) => string;
-
-	public text: string;
-	private cursorOverride: { line: number; col: number } | undefined;
-
-	constructor(text: string, cursorOverride?: { line: number; col: number }) {
-		this.text = text;
-		this.cursorOverride = cursorOverride;
-	}
-
-	render(width: number): string[] {
-		const line = `${this.text}${CURSOR_RENDER}`;
-		return [line.padEnd(width, " ")];
-	}
-
-	handleInput(data: string): void {
-		this.handled.push(data);
-		if (matchesKey(data, "enter") && !this.disableSubmit) {
-			this.submissions.push(this.text);
-			this.onSubmit?.(this.text);
-			return;
-		}
-		if (data.length === 1 && data.charCodeAt(0) >= 32) {
-			this.text += data;
-			this.onChange?.(this.text);
-		}
-	}
-
-	invalidate(): void {}
-
-	getText(): string {
-		return this.text;
-	}
-
-	setText(text: string): void {
-		this.text = text;
-		this.onChange?.(text);
-	}
-
-	insertTextAtCursor(text: string): void {
-		this.text += text;
-		this.onChange?.(this.text);
-	}
-
-	getExpandedText(): string {
-		return this.text;
-	}
-
-	getLines(): string[] {
-		return this.text.split("\n");
-	}
-
-	getCursor(): { line: number; col: number } {
-		if (this.cursorOverride) return this.cursorOverride;
-		const lines = this.getLines();
-		const line = lines.length - 1;
-		return { line, col: lines[line]?.length ?? 0 };
-	}
-}
-
-class BorderInner extends FakeInner {
-	render(): string[] {
-		return [`${this.text}${CURSOR_RENDER}   │`];
-	}
-}
-
-class SeamlessInner extends FakeInner {
-	render(width: number): string[] {
-		return [this.text.padEnd(width, " ")];
-	}
-}
-
-class FlickerInner extends FakeInner {
-	cursorMarkerVisible = true;
-
-	render(width: number): string[] {
-		const cursor = this.cursorMarkerVisible ? CURSOR_RENDER : "";
-		return [`${this.text}${cursor}`.padEnd(width, " ")];
-	}
-}
-
-function entry(text: string): HistoryEntry {
-	return {
-		text,
-		createdAt: "2026-07-01T00:00:00.000Z",
-		updatedAt: "2026-07-01T00:00:00.000Z",
-		useCount: 1,
-	};
-}
