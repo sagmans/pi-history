@@ -25,6 +25,8 @@ import {
 	findGhostSuggestion,
 	highlightMatches,
 	removeLastGrapheme,
+	segmentGraphemes,
+	truncateGraphemes,
 } from "./search.ts";
 
 const DEFAULT_SEARCH_LIMIT = 7;
@@ -50,14 +52,25 @@ const ANSI_RESET = "\x1b[0m";
 const NEWLINE_MARKER = "↵";
 const CONTROL_DISPLAY = "�";
 const C0_C1_CONTROL_SEQUENCE = /[\u0000-\u001f\u007f-\u009f]/g;
+const HAS_C0_C1_CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+const ESC = "\x1b";
+const BEL = "\x07";
+const BRACKETED_PASTE_START = `${ESC}[200~`;
+const BRACKETED_PASTE_END = `${ESC}[201~`;
+const MAX_SEARCH_QUERY_LENGTH = 512;
+const MAX_SEARCH_QUERY_CODE_UNITS = 2048;
+const MAX_SEARCH_PASTE_BUFFER_LENGTH = 8192;
+const HIGH_SURROGATE_START = 0xd800;
+const HIGH_SURROGATE_END = 0xdbff;
+const LOW_SURROGATE_START = 0xdc00;
+const LOW_SURROGATE_END = 0xdfff;
+const PASTE_WHITESPACE_PATTERN = /[\r\n\t]+/g;
+const ANSI_CSI_OSC_PATTERN = new RegExp(
+	`${ESC}(?:\\[[0-?]*[ -/]*[@-~]|\\][^${BEL}${ESC}]*(?:${BEL}|${ESC}\\\\))`,
+	"g",
+);
 const ANSI_DEFAULT_FOREGROUND = "\x1b[39m";
 const NEXT_GHOST_WORD_PATTERN = /^[^\S\n]*\S+/u;
-
-// Locale-independent grapheme cluster segmenter. A single shared instance is
-// reused because grapheme boundaries do not depend on locale.
-const graphemeSegmenter = new Intl.Segmenter(undefined, {
-	granularity: "grapheme",
-});
 
 // Search input owned by SelectList: navigation, confirm, and cancel. Kept as a
 // readonly list so handleSearchInput delegates with one .some() pass instead of
@@ -99,9 +112,16 @@ type GhostCapableEditor = WrappedHistoryEditor & {
 	insertTextAtCursor(text: string): void;
 };
 
+type SearchPasteState = {
+	head: string;
+	tail: string;
+	truncated: boolean;
+};
+
 type SearchState = {
 	draft: string;
 	query: string;
+	paste: SearchPasteState | undefined;
 };
 
 export class HistoryEditor extends CustomEditor {
@@ -155,6 +175,7 @@ export class HistoryEditor extends CustomEditor {
 		this.searchState = {
 			draft,
 			query: draft,
+			paste: undefined,
 		};
 		this.selectList = this.buildSelectList(draft);
 		this.appTui.requestRender();
@@ -244,10 +265,67 @@ export class HistoryEditor extends CustomEditor {
 		this.appTui.requestRender();
 	}
 
-	private handleSearchInput(data: string): void {
-		const state = this.searchState;
-		if (!state) return;
+	private appendSearchText(state: SearchState, text: string): void {
+		if (text.length === 0 || state.query.length >= MAX_SEARCH_QUERY_CODE_UNITS) return;
+		const nextQuery = truncateGraphemes(
+			`${state.query}${text}`,
+			MAX_SEARCH_QUERY_LENGTH,
+			MAX_SEARCH_QUERY_CODE_UNITS,
+		);
+		if (nextQuery.length > state.query.length && nextQuery.startsWith(state.query)) {
+			this.updateSearchQuery(nextQuery);
+		}
+	}
 
+	private finishSearchPaste(state: SearchState, paste: SearchPasteState): void {
+		const pasted = sanitizeSearchPaste(paste.head);
+		state.paste = undefined;
+		this.appendSearchText(state, pasted);
+	}
+
+	private consumeSearchPaste(
+		state: SearchState,
+		paste: SearchPasteState,
+		data: string,
+		offset: number,
+	): number {
+		const tailLen = BRACKETED_PASTE_END.length - 1;
+		// Check end markers crossing paste.tail -> data[offset..] without splicing
+		// the capped head to the tail, which could forge a marker across dropped bytes.
+		if (paste.tail.length > 0) {
+			const bridge = `${paste.tail}${data.slice(offset, offset + tailLen)}`;
+			const bridgeEnd = bridge.indexOf(BRACKETED_PASTE_END);
+			if (bridgeEnd >= 0) {
+				appendPasteHead(paste, bridge.slice(0, bridgeEnd));
+				this.finishSearchPaste(state, paste);
+				return offset + bridgeEnd + BRACKETED_PASTE_END.length - paste.tail.length;
+			}
+		}
+		const endIndex = data.indexOf(BRACKETED_PASTE_END, offset);
+		if (endIndex >= 0) {
+			appendPasteHead(paste, paste.tail, data.charCodeAt(offset));
+			appendPasteHead(paste, data.slice(offset, endIndex));
+			this.finishSearchPaste(state, paste);
+			return endIndex + BRACKETED_PASTE_END.length;
+		}
+		const combinedLen = paste.tail.length + (data.length - offset);
+		const safeLen = Math.max(0, combinedLen - tailLen);
+		if (safeLen > 0) {
+			const fromTail = Math.min(safeLen, paste.tail.length);
+			const tailNext =
+				fromTail < paste.tail.length ? paste.tail.charCodeAt(fromTail) : data.charCodeAt(offset);
+			appendPasteHead(paste, paste.tail.slice(0, fromTail), tailNext);
+			const fromData = safeLen - fromTail;
+			const dataEnd = offset + fromData;
+			appendPasteHead(paste, data.slice(offset, dataEnd), data.charCodeAt(dataEnd));
+			paste.tail = `${paste.tail.slice(fromTail)}${data.slice(dataEnd)}`;
+		} else {
+			paste.tail = `${paste.tail}${data.slice(offset)}`;
+		}
+		return data.length;
+	}
+
+	private handleSearchSegment(state: SearchState, data: string): void {
 		// Navigation, confirm, and cancel are delegated to SelectList. SelectList
 		// has no TUI handle and cannot request a render itself; confirm/cancel
 		// still reach requestRender via onSelect/onCancel, but arrow/page movement
@@ -265,7 +343,29 @@ export class HistoryEditor extends CustomEditor {
 		}
 
 		const printable = decodePrintable(data);
-		if (printable !== undefined) this.updateSearchQuery(`${state.query}${printable}`);
+		if (printable !== undefined) this.appendSearchText(state, printable);
+	}
+
+	private handleSearchInput(data: string): void {
+		// Iterate instead of recursing so repeated paste frames stay O(1) stack and O(n) time.
+		let offset = 0;
+		while (offset < data.length && this.searchState) {
+			const state = this.searchState;
+			if (state.paste) {
+				offset = this.consumeSearchPaste(state, state.paste, data, offset);
+				continue;
+			}
+			const pasteStart = data.indexOf(BRACKETED_PASTE_START, offset);
+			if (pasteStart === offset) {
+				state.paste = { head: "", tail: "", truncated: false };
+				offset += BRACKETED_PASTE_START.length;
+				continue;
+			}
+			const segmentEnd = pasteStart > offset ? pasteStart : data.length;
+			const segment = data.slice(offset, segmentEnd);
+			offset = segmentEnd;
+			this.handleSearchSegment(state, segment);
+		}
 	}
 
 	private currentGhostSuffix(): string | undefined {
@@ -339,7 +439,7 @@ export class HistoryEditor extends CustomEditor {
 		visibleGhost: string;
 		afterCursor: string;
 	}): string {
-		const [cursorGhost = "", ...rest] = HistoryEditor.splitGhostGraphemes(input.visibleGhost);
+		const [cursorGhost = "", ...rest] = segmentGraphemes(input.visibleGhost);
 		const restGhost = rest.join("");
 		const leadingSpaces = HistoryEditor.leadingSpacesOf(input.afterCursor);
 		const nonSpaces = input.afterCursor.slice(leadingSpaces.length);
@@ -351,13 +451,6 @@ export class HistoryEditor extends CustomEditor {
 			Math.max(0, visibleWidth(leadingSpaces) + 1 - visibleWidth(input.visibleGhost)),
 		);
 		return `${input.beforeGhost}${ANSI_DIM_REVERSE}${cursorGhost}${ANSI_RESET}${ANSI_DIM}${restGhost}${ANSI_RESET}${remainingSpaces}${nonSpaces}`;
-	}
-
-	// Split on grapheme clusters (not code points) so multi-codepoint characters
-	// such as ZWJ emoji or combining sequences stay intact. Kept as static
-	// methods because module-scope const arrows confuse Codacy's length meter.
-	private static splitGhostGraphemes(text: string): string[] {
-		return [...graphemeSegmenter.segment(text)].map((segment) => segment.segment);
 	}
 
 	private static leadingSpacesOf(text: string): string {
@@ -487,11 +580,43 @@ function hasGhostMethods(editor: WrappedHistoryEditor): editor is GhostCapableEd
 	return missingGhostMethodReason(editor) === undefined;
 }
 
+function appendPasteHead(paste: SearchPasteState, chunk: string, nextCode?: number): void {
+	if (paste.truncated || chunk.length === 0) return;
+	const remaining = MAX_SEARCH_PASTE_BUFFER_LENGTH - paste.head.length;
+	if (remaining <= 0) {
+		paste.truncated = true;
+		return;
+	}
+	let end = Math.min(chunk.length, remaining);
+	if (end < chunk.length) paste.truncated = true;
+	const boundaryCode = end < chunk.length ? chunk.charCodeAt(end) : nextCode;
+	if (end === remaining && boundaryCode !== undefined && !Number.isNaN(boundaryCode)) {
+		const lastCode = chunk.charCodeAt(end - 1);
+		if (
+			lastCode >= HIGH_SURROGATE_START &&
+			lastCode <= HIGH_SURROGATE_END &&
+			boundaryCode >= LOW_SURROGATE_START &&
+			boundaryCode <= LOW_SURROGATE_END
+		) {
+			paste.truncated = true;
+			end -= 1;
+		}
+	}
+	if (end > 0) paste.head += chunk.slice(0, end);
+}
+
+function sanitizeSearchPaste(text: string): string {
+	return text
+		.replace(ANSI_CSI_OSC_PATTERN, "")
+		.replace(PASTE_WHITESPACE_PATTERN, " ")
+		.replace(C0_C1_CONTROL_SEQUENCE, "");
+}
+
 function decodePrintable(data: string): string | undefined {
 	const kitty = decodeKittyPrintable(data);
-	if (kitty !== undefined) return kitty;
-	if (data.length !== 1) return undefined;
-	return data.charCodeAt(0) >= 32 ? data : undefined;
+	if (kitty !== undefined) return HAS_C0_C1_CONTROL.test(kitty) ? undefined : kitty;
+	if (data.length === 0 || HAS_C0_C1_CONTROL.test(data)) return undefined;
+	return data;
 }
 
 function nextGhostWord(text: string): string | undefined {

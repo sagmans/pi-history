@@ -43,8 +43,21 @@ const graphemeSegmenter = new Intl.Segmenter(undefined, {
 	granularity: "grapheme",
 });
 
-function segmentGraphemes(text: string): string[] {
+export function segmentGraphemes(text: string): string[] {
 	return [...graphemeSegmenter.segment(text)].map((segment) => segment.segment);
+}
+
+// Cap both grapheme count and UTF-16 code units so combining-mark or ZWJ pastes
+// cannot bypass the search-query bound while still preserving whole clusters.
+export function truncateGraphemes(text: string, maxCount: number, maxCodeUnits: number): string {
+	let result = "";
+	let count = 0;
+	for (const { segment } of graphemeSegmenter.segment(text)) {
+		if (count >= maxCount || result.length + segment.length > maxCodeUnits) break;
+		result += segment;
+		count += 1;
+	}
+	return result;
 }
 
 // Backspace deletes one perceived character, not one UTF-16 code unit: plain

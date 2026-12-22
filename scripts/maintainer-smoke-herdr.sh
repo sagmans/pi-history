@@ -167,6 +167,27 @@ wait_for_output() {
 	done
 }
 
+# Pi 1.4+ renders the Unicode block logo or "Pi vX.Y.Z" wordmark instead of
+# legacy "pi vX.Y.Z"; match both forms so startup still pins the launched version.
+wait_for_version_banner() {
+	local version="$1" deadline=$((SECONDS + READY_TIMEOUT_MS / 1000))
+	[[ -n "$version" ]] || return 1
+	for (( ; ; )); do
+		# shellcheck disable=SC2016 # JavaScript regex literal, not shell expansion
+		if read_pane 2>/dev/null | node -e '
+const fs = require("node:fs");
+const input = fs.readFileSync(0, "utf8");
+const escaped = process.argv[1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const pattern = new RegExp("(?:(?:^|\\s)[Pp]i|▀▀█)\\s+v" + escaped + "(?:\\s|$)");
+process.exit(pattern.test(input) ? 0 : 1);
+' "$version" 2>/dev/null; then
+			return 0
+		fi
+		((SECONDS < deadline)) || return 1
+		sleep 0.2
+	done
+}
+
 # agent start requires the pane's interactive shell prompt, which may lag the
 # split itself; retry within the readiness budget instead of racing it.
 start_agent() {
@@ -409,7 +430,7 @@ pi_version="$($pi_bin --version)"
 agent="$(start_agent "$AGENT_NAME")" || fail "Pi TUI did not become ready"
 # agent start already proved interactive readiness; the banner match pins the
 # exact launched version on top.
-wait_for_output "pi v$pi_version" || fail "Pi version banner did not appear"
+wait_for_version_banner "$pi_version" || fail "Pi version banner did not appear"
 last_diagnostic=""
 run_status_check "$SMOKE_ENTRIES_SEEDED"
 

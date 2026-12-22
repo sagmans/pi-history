@@ -6,15 +6,18 @@ All notable changes to this project are documented here. This format follows
 
 ## [Unreleased]
 
+## [0.1.12] - 2026-12-22
+
+### Fixed
+
+- Accept bracketed-paste text and multi-character printable chunks in `Ctrl+R`
+  reverse search, sanitizing control sequences and capping query length so
+  pasted or multiplexer-injected queries filter history reliably.
+- Maintainer Herdr smoke recognizes Pi 1.4+ startup banners alongside legacy
+  `pi vX.Y.Z`.
+
 ### Changed
 
-- CI only: Dependabot may again propose Pi host updates inside the tested
-  line. Its npm ignore rule and comments still assumed the root lockfile
-  holds the Pi 0.87.0 baseline; the dev dependencies moved to the `^1.4.0`
-  range in October, and the pre-push compatibility matrix tests the older
-  hosts (0.87.0, 1.1.0, 1.3.0) from their own committed lockfiles in
-  `compat/`, so a root update retires no baseline. The rule now blocks only
-  Pi 2.0.0 and later; adopting a new major stays a deliberate decision.
 - npm publication no longer waits for a manual approval. A signed `v*` tag push
   by a repository admin now publishes automatically through OIDC trusted
   publishing, because the admin-only tag ruleset already makes the tag push the
@@ -42,10 +45,10 @@ All notable changes to this project are documented here. This format follows
   The pinned Pi versions are unchanged. The published package does not depend
   on these packages and is unchanged.
 - Development only: an npm override pins the Pi host's Undici dependency to
-  8.12.2 in the locked 0.87.0 baseline and in the Pi 1.1.0 and 1.3.0
-  compatibility lockfiles, which fixes GHSA-xjj6-f33q-929c, GHSA-4qv8-2p9j-2685,
-  and GHSA-f72v-6w45-q472. The pinned Pi versions are unchanged. The published
-  package does not depend on Undici and is unchanged.
+  8.12.2 across the locked Pi 1.4.0 baseline and the Pi 0.87.0, 1.1.0, and
+  1.3.0 compatibility lockfiles, which fixes GHSA-xjj6-f33q-929c,
+  GHSA-4qv8-2p9j-2685, and GHSA-f72v-6w45-q472. The pinned Pi versions are
+  unchanged. The published package does not depend on Undici and is unchanged.
 - Release only: the tag release workflow now verifies and publishes on Node.js
   `24.24.0` instead of the floating `24` line, carrying the 2026-10-21 and
   2026-12-09 security fixes (including CVE-2026-111497, CVE-2026-105483,
@@ -293,7 +296,8 @@ All notable changes to this project are documented here. This format follows
 - Graceful fallback when ghost completion editor support is unavailable;
   `Ctrl+R` remains available.
 
-[Unreleased]: https://github.com/sagmans/pi-history/compare/v0.1.11...HEAD
+[Unreleased]: https://github.com/sagmans/pi-history/compare/v0.1.12...HEAD
+[0.1.12]: https://github.com/sagmans/pi-history/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/sagmans/pi-history/compare/v0.1.10...v0.1.11
 [0.1.10]: https://github.com/sagmans/pi-history/compare/v0.1.9...v0.1.10
 [0.1.9]: https://github.com/sagmans/pi-history/compare/v0.1.8...v0.1.9
