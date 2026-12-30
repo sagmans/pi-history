@@ -161,7 +161,7 @@ read_pane() {
 wait_for_output() {
 	local match="$1" deadline=$((SECONDS + READY_TIMEOUT_MS / 1000))
 	for (( ; ; )); do
-		read_pane 2>/dev/null | grep -qF "$match" && return 0
+		grep -qF "$match" < <(read_pane 2>/dev/null) && return 0
 		((SECONDS < deadline)) || return 1
 		sleep 0.2
 	done
@@ -488,7 +488,7 @@ check_history_file minted "$SMOKE_ENTRIES_AFTER_CLEAR" || fail "native contract 
 # the suggestion rendered before the clear is still in the pane scrollback.
 herdr pane send-text "$pane_id" "$GHOST_PREFIX"
 sleep "$ABSENCE_SETTLE_S"
-if read_pane | tail -n "$EDITOR_TAIL_LINES" | grep -qF "$SMOKE_CANARY"; then
+if grep -qF "$SMOKE_CANARY" < <(read_pane | tail -n "$EDITOR_TAIL_LINES"); then
 	fail "ghost completion still renders after a confirmed clear"
 fi
 herdr agent send-keys "$agent" ctrl+c >/dev/null
